@@ -748,6 +748,76 @@ function vistaAjustes() {
   }));
 }
 
+/* ---------- pegar aviso de la paquetería (rellena el formulario; no guarda nada) ---------- */
+const MAX_AVISO = 20_000; // igual que el tope del servidor (lib/correo/texto.js)
+const ETIQUETAS_AVISO = { numero_seguimiento: 'Nº de seguimiento', paqueteria: 'Paquetería', estado: 'Estado', punto_recogida: 'Punto de recogida', recoger_hasta: 'Recoger antes del', pin: 'PIN' };
+
+/** Campos del formulario que se pueden rellenar con la propuesta del servidor: { campo: valor }. */
+function camposDePropuesta(d) {
+  const campos = { numero_seguimiento: d.numero_seguimiento, paqueteria: d.paqueteria, estado: d.estado_sugerido, punto_recogida: d.punto_recogida, recoger_hasta: d.recoger_hasta, pin: d.pin };
+  return Object.fromEntries(Object.entries(campos).filter(([, v]) => v));
+}
+
+/** Un campo cuenta como «vacío» si no tiene texto (el estado, si sigue en el valor por defecto «Pendiente»). */
+const campoVacio = (el, campo) => (campo === 'estado' ? el.value === 'pendiente' : el.value.trim() === '');
+
+/** Pone los valores en el formulario. Los campos que ya tienen algo distinto solo se cambian si la persona lo confirma. */
+function rellenarFormulario(form, propuesta) {
+  const puestos = [];
+  const ocupados = [];
+  for (const [campo, valor] of Object.entries(propuesta)) {
+    const el = form.elements[campo];
+    if (!el || el.disabled || el.value === valor) continue;
+    (campoVacio(el, campo) ? puestos : ocupados).push(campo);
+  }
+  const sobrescribir = ocupados.length > 0
+    && confirm(`Ya hay algo escrito en: ${ocupados.map((c) => ETIQUETAS_AVISO[c]).join(', ')}.\n\n¿Quieres sustituirlo por lo que he detectado?`);
+  const aplicar = sobrescribir ? [...puestos, ...ocupados] : puestos;
+  for (const campo of aplicar) form.elements[campo].value = propuesta[campo];
+  if (aplicar.includes('estado')) form.estado.dispatchEvent(new Event('change'));
+  if (['punto_recogida', 'recoger_hasta', 'pin'].some((c) => aplicar.includes(c))) document.getElementById('recogida-campos').hidden = false;
+  return { aplicados: aplicar, sinCambiar: sobrescribir ? [] : ocupados };
+}
+
+function resultadoAvisoHTML(d, { aplicados, sinCambiar }, pinBloqueado) {
+  const filas = [
+    ['Nº de seguimiento', d.numero_seguimiento], ['Paquetería', d.paqueteria], ['Estado', d.estado_sugerido && (ESTADOS[d.estado_sugerido] || null)],
+    ['Punto de recogida', d.punto_recogida], ['Recoger antes del', d.recoger_hasta && fechaES(d.recoger_hasta)],
+    ['PIN', d.pin && 'detectado (míralo en su campo)'], ['Entrega prevista', [d.fecha_prevista && fechaES(d.fecha_prevista), d.franja_horaria].filter(Boolean).join(', ')],
+  ].filter(([, v]) => v);
+  const avisos = [...(d.avisos || [])];
+  if (d.pin && pinBloqueado) avisos.push('He visto un PIN, pero el servidor aún no tiene activado el guardado de PIN: no lo he puesto en el formulario.');
+  if (sinCambiar.length) avisos.push(`No he cambiado: ${sinCambiar.map((c) => ETIQUETAS_AVISO[c]).join(', ')} (ya tenían algo escrito).`);
+  return `${filas.length ? `<p class="pegar-titulo">He detectado:</p><dl class="pegar-lista">${filas.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <p class="muted pequeno">Revisa los campos y pulsa guardar cuando estés de acuerdo.${d.fecha_prevista ? ' La entrega prevista solo se muestra aquí: todavía no hay un campo para guardarla.' : ''}</p>` : ''}
+    ${avisos.length ? `<ul class="pegar-avisos">${avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}`;
+}
+
+function activarPegarAviso(form) {
+  const boton = document.getElementById('pegar-boton');
+  const salida = document.getElementById('pegar-resultado');
+  boton.addEventListener('click', async () => {
+    const texto = document.getElementById('pegar-texto').value;
+    if (!texto.trim()) { salida.innerHTML = '<ul class="pegar-avisos"><li>Pega primero el texto del aviso.</li></ul>'; return document.getElementById('pegar-texto').focus(); }
+    boton.disabled = true; boton.textContent = 'Analizando…';
+    try {
+      const r = await llamar('/api/correo/analizar', { method: 'POST', body: {
+        texto: texto.slice(0, MAX_AVISO + 1), // un carácter de más para que el servidor avise de que se ha recortado
+        remitente: document.getElementById('pegar-remitente').value.trim() || undefined,
+        asunto: document.getElementById('pegar-asunto').value.trim() || undefined,
+      } });
+      if (r.code === 401) return;
+      if (r.code >= 400) { salida.innerHTML = `<ul class="pegar-avisos"><li>${esc(r.message)}</li></ul>`; return toast(r.message, true); }
+      const propuesta = camposDePropuesta(r.data);
+      const pinBloqueado = Boolean(propuesta.pin) && form.elements.pin.disabled;
+      const resultado = rellenarFormulario(form, propuesta);
+      salida.innerHTML = resultadoAvisoHTML(r.data, resultado, pinBloqueado);
+      if (Object.keys(propuesta).length) document.getElementById('pegar-texto').value = ''; // el texto ya no hace falta: no se queda en pantalla
+    } catch { toast('No se pudo conectar con la API', true); }
+    finally { boton.disabled = false; boton.textContent = 'Rellenar'; }
+  });
+}
+
 /* ---------- alta / edición ---------- */
 async function vistaFormulario(id) {
   const cfg = await cargarConfig().catch(() => ({}));
@@ -768,7 +838,24 @@ async function vistaFormulario(id) {
   layout({
     eyebrow: id ? 'Editar' : 'Nuevo', titulo: id ? `Editar paquete #${id}` : 'Nuevo paquete',
     volver: [id ? '#/paquete/' + id : ultimaLista, 'Cancelar'],
-    contenido: `<section class="glass card narrow"><form class="f" novalidate>
+    contenido: `<section class="glass card narrow">
+      <details class="pegar" id="pegar-aviso">
+        <summary>${ICON.pin}Pegar aviso de la paquetería</summary>
+        <div class="pegar-cuerpo">
+          <p class="muted pequeno">Pega el correo o el SMS y rellenamos el formulario con lo que encontremos. No se guarda nada hasta que pulses el botón de guardar, y el texto pegado no se almacena.</p>
+          <div class="field"><label for="pegar-texto">Texto del aviso</label>
+            <textarea id="pegar-texto" rows="6" autocomplete="off" spellcheck="false" placeholder="Pega aquí el texto del correo o del SMS"></textarea></div>
+          <div class="two">
+            <div class="field"><label for="pegar-remitente">Remitente (opcional)</label>
+              <input id="pegar-remitente" type="text" maxlength="200" autocomplete="off" inputmode="email" placeholder="avisos@paqueteria.es"></div>
+            <div class="field"><label for="pegar-asunto">Asunto (opcional)</label>
+              <input id="pegar-asunto" type="text" maxlength="300" autocomplete="off"></div>
+          </div>
+          <div class="actions"><button class="btn blue" id="pegar-boton" type="button">Rellenar</button></div>
+          <div id="pegar-resultado" role="status" aria-live="polite"></div>
+        </div>
+      </details>
+      <form class="f" novalidate>
         <div class="two">${campo('remitente', 'Remitente', 'text', 'placeholder="Nombre o tienda" required maxlength="120"')}
         ${campo('destinatario', 'Destinatario', 'text', 'placeholder="Nombre del destinatario" required maxlength="120"')}</div>
         <div class="two">${select('direccion', 'Tipo', { recibido: 'Recibido', enviado: 'Enviado por mí' })}
@@ -791,6 +878,7 @@ async function vistaFormulario(id) {
 
   const form = $app.querySelector('form');
   form.estado.addEventListener('change', () => { document.getElementById('recogida-campos').hidden = form.estado.value !== 'listo_para_recoger'; });
+  activarPegarAviso(form);
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     form.querySelectorAll('.field').forEach((f) => { f.classList.remove('bad'); f.querySelector('.err').textContent = ''; });

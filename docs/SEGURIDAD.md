@@ -10,6 +10,7 @@
 | Terceros | Tipografías alojadas en `/fonts`: el navegador ya no contacta con Google. |
 | Datos en tránsito/caché | Las respuestas de la API llevan `Cache-Control: no-store`; el service worker no cachea la API. |
 | Abuso | Límite por usuario (240/min) y por IP sin sesión (30/min) en `lib/limite.js`; cuerpo JSON máximo de 100 KB. Es por instancia serverless: frena abusos, no es un límite global exacto. |
+| Pegar aviso | `POST /api/correo/analizar` exige sesión y solo analiza el texto en memoria: no lo guarda, no lo registra en logs (tampoco el PIN) y no usa red. Se recorta a 20.000 caracteres, las regex están acotadas contra ReDoS y nada del texto se interpreta como instrucciones. |
 | PIN de recogida | Cifrado AES-256-GCM en el servidor (`lib/pin.js`, clave `PIN_CLAVE`), ligado a su dueño; nunca sale en listados ni notificaciones, solo al abrir el paquete; se borra al marcarlo como recogido (también si lo hace el seguimiento) y no entra en la descarga de datos. |
 | Derechos RGPD | `GET /cuenta` (descargar mis datos, portabilidad) y `DELETE /cuenta` (borrar paquetes, historial, avisos y la cuenta de `auth.users`, en una transacción, confirmando con el correo). |
 | Información | Política de privacidad y términos, enlazados desde el registro y desde Ajustes. |

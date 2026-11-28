@@ -13,6 +13,7 @@ const TIPOS = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 const RUTAS = [
   [/^\/paquetes\/?$/, (await import('../api/paquetes/index.js')).default],
   [/^\/paquetes\/([^/]+)\/?$/, (await import('../api/paquetes/[id].js')).default, 'id'],
+  [/^\/api\/correo\/analizar\/?$/, (await import('../api/correo/analizar.js')).default],
   [/^\/api\/cron\/seguimiento\/?$/, (await import('../api/cron/seguimiento.js')).default],
   [/^\/cuenta\/?$/, (await import('../api/cuenta.js')).default],
   [/^\/config\/?$/, (await import('../api/config.js')).default],
