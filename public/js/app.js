@@ -812,7 +812,6 @@ function activarPegarAviso(form) {
       const pinBloqueado = Boolean(propuesta.pin) && form.elements.pin.disabled;
       const resultado = rellenarFormulario(form, propuesta);
       salida.innerHTML = resultadoAvisoHTML(r.data, resultado, pinBloqueado);
-      if (Object.keys(propuesta).length) document.getElementById('pegar-texto').value = ''; // el texto ya no hace falta: no se queda en pantalla
     } catch { toast('No se pudo conectar con la API', true); }
     finally { boton.disabled = false; boton.textContent = 'Rellenar'; }
   });

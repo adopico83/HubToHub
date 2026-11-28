@@ -141,6 +141,56 @@ test('un PIN que no cumple la validación de paquete.js no se devuelve y se avis
   assert.equal(extraer({ texto: 'El PIN para recoger está en tu móvil' }).pin, null, 'una palabra normal no es un PIN');
 });
 
+/* ---------- punto más completo, estado más avanzado, PIN con espacios ---------- */
+test('punto de recogida: gana la coincidencia más completa (asunto «Citypaq», cuerpo con la dirección)', () => {
+  const r = extraer({
+    asunto: 'Citypaq',
+    texto: 'Hola Ana,\nTu paquete ya está en la taquilla Citypaq de la oficina de Correos de Calle Falsa 12, Villaejemplo. Tienes 5 días para recogerlo.',
+  });
+  assert.equal(r.punto_recogida, 'taquilla Citypaq de la oficina de Correos de Calle Falsa 12, Villaejemplo');
+  // Si el asunto trae lo mismo que ya está en el cuerpo, no cambia nada
+  assert.equal(extraer({ asunto: 'Locker', texto: 'Punto de recogida: Locker InPost - Plaza Falsa 3' }).punto_recogida, 'Locker InPost - Plaza Falsa 3');
+});
+
+test('estado: la situación más avanzada gana a «intento fallido» si el aviso dice que ya se puede recoger', () => {
+  const r = extraer({
+    texto: 'Intento de entrega fallido: destinatario ausente.\nTu paquete ya está en el Citypaq de Calle Falsa 12 y puedes recogerlo con tu PIN.',
+  });
+  assert.equal(r.estado_sugerido, 'listo_para_recoger');
+  // Sin la parte de recogida, sigue siendo una incidencia
+  assert.equal(extraer({ texto: 'Intento de entrega fallido: destinatario ausente.' }).estado_sugerido, 'incidencia');
+  assert.equal(extraer({ texto: 'Tu pedido está en reparto.' }).estado_sugerido, 'en_reparto');
+  assert.equal(extraer({ texto: 'Tu pedido ha sido entregado.' }).estado_sugerido, 'entregado');
+  assert.equal(extraer({ texto: 'Hola, nos vemos mañana.' }).estado_sugerido, null);
+});
+
+test('PIN con espacios: se detecta entero', () => {
+  assert.equal(extraer({ texto: 'PIN de recogida: 12 34 56' }).pin, '12 34 56');
+  assert.equal(extraer({ texto: 'Tu PIN es 12 34 56. Tienes hasta mañana.' }).pin, '12 34 56');
+  assert.equal(extraer({ texto: 'PIN: 4829 22 de diciembre' }).pin, '4829', 'un grupo que empieza una fecha no se suma');
+  assert.equal(extraer({ texto: 'PIN: 4829 horas' }).pin, '4829');
+  assert.equal(extraer({ texto: 'PIN: AB-1234\nTienes hasta mañana' }).pin, 'AB-1234');
+  assert.equal(extraer({ texto: 'PIN: 482910' }).pin, '482910');
+});
+
+test('«código para abrir la taquilla es 334455» y variantes', () => {
+  assert.equal(extraer({ texto: 'El código para abrir la taquilla es 334455.' }).pin, '334455');
+  assert.equal(extraer({ texto: 'Código para recoger tu paquete: 99 88 77' }).pin, '99 88 77');
+  assert.equal(extraer({ texto: 'Código para desbloquear el locker 5566' }).pin, '5566');
+  assert.equal(extraer({ texto: 'Usa el código para abrir en la puerta del locker' }).pin, null, 'sin cifras no hay PIN');
+});
+
+test('PIN inválido con espacios: no se devuelve y el aviso no lo repite', () => {
+  const r = extraer({ texto: 'PIN de recogida: 1 2' }); // 3 caracteres con el espacio: válido
+  assert.equal(r.pin, '1 2');
+  for (const malo of ['9 #8 7', '12 34 56 78 90 12 34 56 78 90 12 34 56']) {
+    const x = extraer({ texto: `PIN: ${malo}` });
+    assert.equal(x.pin, null, malo);
+    assert.ok(x.avisos.some((a) => /PIN/.test(a)), malo);
+    assert.ok(!JSON.stringify(x.avisos).includes('9 #8'), 'el aviso no repite el PIN');
+  }
+});
+
 /* ---------- entradas raras ---------- */
 test('texto vacío: todo null y un aviso', () => {
   for (const e of [{}, { texto: '' }, { texto: '   \n ' }, undefined]) {
@@ -224,14 +274,29 @@ test('endpoint: 405 si no es POST', async () => {
   assert.equal(r.statusCode, 405);
 });
 
-test('endpoint: 400 si el cuerpo no es un objeto JSON y 422 si los campos no valen', async () => {
-  let r = res(); await conSesion(pet(null), { ...r, async *[Symbol.asyncIterator]() {} }); // sin cuerpo utilizable
-  r = res(); await conSesion({ method: 'POST', headers: {}, async *[Symbol.asyncIterator]() { yield '[1,2]'; } }, r);
-  assert.equal(r.statusCode, 400);
-  r = res(); await conSesion({ method: 'POST', headers: {}, async *[Symbol.asyncIterator]() { yield '{no es json'; } }, r);
-  assert.equal(r.statusCode, 400);
+// Petición con el cuerpo «en bruto», como llega en Vercel (un flujo de texto que lee leerJson).
+const crudo = (texto) => ({ method: 'POST', headers: {}, async *[Symbol.asyncIterator]() { if (texto !== '') yield texto; } });
+
+test('endpoint: 400 si el cuerpo no es un objeto JSON (y no se imprime ningún error)', async () => {
+  const errores = [];
+  const original = console.error;
+  console.error = (...a) => errores.push(a);
+  try {
+    for (const cuerpo of ['[1,2]', '{no es json', '"texto"', '42', 'null']) {
+      const r = res(); await conSesion(crudo(cuerpo), r);
+      assert.equal(r.statusCode, 400, cuerpo);
+    }
+    const r = res(); await conSesion(pet([1, 2]), r); // un array ya convertido a objeto tampoco vale
+    assert.equal(r.statusCode, 400);
+  } finally { console.error = original; }
+  assert.deepEqual(errores, [], 'ningún caso acaba en 500 ni imprime un error');
+});
+
+test('endpoint: 422 si falta el texto o los campos no valen', async () => {
+  const vacio = res(); await conSesion(crudo(''), vacio); // sin cuerpo = {} → falta el texto
+  assert.equal(vacio.statusCode, 422);
   for (const body of [{}, { texto: '' }, { texto: '   ' }, { texto: 42 }, { texto: 'x', asunto: 5 }, { texto: 'x', remitente: 'a'.repeat(201) }, { texto: 'x', asunto: 'a'.repeat(301) }]) {
-    r = res(); await conSesion(pet(body), r);
+    const r = res(); await conSesion(pet(body), r);
     assert.equal(r.statusCode, 422, JSON.stringify(body).slice(0, 60));
     assert.equal(r.cuerpo.status, 'error');
     assert.ok(Object.keys(r.cuerpo.data).length >= 1);
