@@ -36,6 +36,7 @@ Planteamiento original: hoy una incidencia solo se mostraba (estado rojo y Hubi 
 - Encaja con la Fase 2 (saber la paquetería y el número) y con las alertas de la Fase 5.
 
 ## Fase 3 – Correo
+> Estado: **Fase 1 hecha (pegar aviso a mano)**. Hay un parser en `lib/correo/` (regex por transportista, sin red ni LLM) y el formulario puede rellenarse pegando el texto de un correo o SMS (`POST /api/correo/analizar`). Pendiente: conectar Gmail/Outlook (OAuth) y reutilizar este mismo parser; validar los patrones con avisos reales; decidir dónde guardar la «entrega prevista».
 - Gmail API con permiso de solo lectura (OAuth).
 - Reglas por remitente (Correos, SEUR, GLS, InPost, Amazon…) para sacar número de seguimiento y estado.
 - Guardar solo los campos extraídos, nunca el cuerpo del correo.
